@@ -120,14 +120,14 @@ struct GameMusic
                 const int tracks = Tracks(a1, a2);
                 isMusic[a0] = tracks >= 4;
                 if (isMusic[a0]) { musicOn |= 1u << a0; musicEvent++; }
-                else if (musicOn >> a0 & 1) { musicOn &= ~(1u << a0); musicEvent++; }
+                else if (musicOn >> a0 & 1) { musicOn &= ~(1u << a0); if (SongOn(a0)) musicEvent++; }
                 gameVolume[a0] = 0; // (the sound processor starts a player at full: PlayerInit)
                 if (Log) fprintf(stderr, "[sound] player %u starts a sequence of %d tracks: %s\n", a0, tracks, isMusic[a0] ? "music" : "effect");
             }
             else if (id == 0x01 && a0 < 16 && (musicOn >> a0 & 1)) // STOP_SEQ: the song on this player ends
             {
                 musicOn &= ~(1u << a0);
-                musicEvent++;
+                if (SongOn(a0)) musicEvent++;
             }
             else if (id == 0x06 && a0 < 16 && a1 == 6 && a3 == 2) // PLAYER_PARAM: volume
             {
@@ -189,6 +189,22 @@ struct GameMusic
     // unused) is music, as Commands counts it. Taken only when none of the players known to have
     // music has it now (a song just asked for is not active for a few frames: left alone). The
     // search for the players at most every 2 seconds.
+    // Whether player p is playing a song now (active, 4 or more tracks), as the sound processor
+    // has it; true when the players are not found yet (the change then counts, as before).
+    // (Boundless Black 2 and other hacks hand each sound to the next free player, round the 16:
+    // a song's player is soon a sound effect's, after the song has ended without a STOP_SEQ seen.
+    // Counted as the song changing, each footstep started fast forward's music copy again.)
+    bool SongOn(int p) const
+    {
+        if (!players) return true;
+        const uint8_t* m = players + p * 0x24;
+        if (!(m[0] & 1)) return false;
+        int tracks = 0;
+        for (int t = 0; t < 16; t++) tracks += m[8 + t] != 0xFF;
+        return tracks >= 4;
+    }
+    uint8_t idle[16] = {}; // frames each of musicOn's players has had no song (Seed)
+
     unsigned seedWait = 0;
     void Seed()
     {
@@ -208,6 +224,13 @@ struct GameMusic
             int tracks = 0;
             for (int t = 0; t < 16; t++) tracks += m[8 + t] != 0xFF;
             if (tracks >= 4) found |= 1u << p;
+        }
+        // (A song's player with no song for half a second: the song ended unannounced. Dropped
+        // without a change counted: nothing was playing there.)
+        for (int p = 0; p < 16; p++)
+        {
+            if (!(musicOn >> p & 1) || (found >> p & 1)) { idle[p] = 0; continue; }
+            if (++idle[p] >= 30) { musicOn &= ~(1u << p); idle[p] = 0; }
         }
         if (!found || (found & musicOn)) return;
         for (int p = 0; p < 16; p++) if (found >> p & 1) isMusic[p] = true;
