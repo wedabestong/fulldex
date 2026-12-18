@@ -11638,7 +11638,29 @@ int main(int argc, char** argv)
                 gameMusic.players = gameMusic.FindPlayers();
                 ffMusicFind = 120;
             }
-            ffMusic.MirrorVolumes(*nds, gameMusic.players && GameMusic::PlayersAt(gameMusic.players) ? gameMusic.players : nullptr, gameMusic.musicOn);
+            int16_t copyVolumes[16];
+            gameMusic.CopyVolumes(copyVolumes);
+            const uint8_t* livePlayers = gameMusic.players && GameMusic::PlayersAt(gameMusic.players) ? gameMusic.players : nullptr;
+            ffMusic.MirrorVolumes(*nds, livePlayers, gameMusic.musicOn, copyVolumes);
+            // (The game playing a song the copy has not: a start missed, a song made ready and started
+            // later. Taken again after a few pictures of it, at most three times until a song changes.)
+            static int ffMusicMissing = 0, ffMusicHeals = 0;
+            static unsigned ffMusicHealEvent = 0;
+            if (ffMusicHealEvent != gameMusic.musicEvent) { ffMusicHealEvent = gameMusic.musicEvent; ffMusicHeals = 0; }
+            const uint32_t liveSongs = gameMusic.LiveSongs(1);
+            if (livePlayers && liveSongs && (liveSongs & ~ffMusic.CopySongs(*nds, livePlayers)) && ffMusicHeals < 3)
+            {
+                if (++ffMusicMissing >= 6)
+                {
+                    ffMusicMissing = 0;
+                    ffMusicHeals++;
+                    gameMusic.musicOn |= liveSongs;
+                    gameMusic.musicEvent++;
+                    ffMusicHealEvent = gameMusic.musicEvent;
+                    if (getenv("FULLDEX_FFMUSIC_LOG")) fprintf(stderr, "[ffmusic] the game plays a song the copy has not (%x): taken again\n", liveSongs);
+                }
+            }
+            else ffMusicMissing = 0;
         }
         emuMusicGot = 0;
         if (ffMusic.playing)
@@ -11654,6 +11676,7 @@ int main(int argc, char** argv)
         }
         else ffMusicDue = ffMusicAt = 0;
         emuMusicOn = ffMusic.playing;
+        gameMusic.FfMute = ffMusic.playing; // (the live songs silent while the copy plays them: its sound effects alone)
         emuMs = perfNow() - t0;
         emuBeginMs = b1 - t0; // (a copy started: once a song, not each picture)
         emuFramesMs = m0 - b1;
@@ -17243,8 +17266,27 @@ int main(int argc, char** argv)
         {
             // (The song at its own speed, from the copy that only plays it: nothing waits.)
             if (!ffAudio.Empty()) ffAudio.Clear();
-            got = std::min(emuMusicGot, (int)(audioBuf.size() / 2));
-            memcpy(audioBuf.data(), musicBuf.data(), (size_t)got * 4);
+            // (With the game's sound effects: the live sound, its songs silenced (GameMusic::FfMute),
+            // fitted into the time the picture is shown, as SPED UP plays them, in step with the
+            // picture, and added to the song.)
+            const int fx = got;
+            const int music = std::min(emuMusicGot, (int)(audioBuf.size() / 2));
+            static std::vector<int16_t> effects;
+            effects.assign(audioBuf.begin(), audioBuf.begin() + (size_t)std::max(fx, 0) * 2);
+            memcpy(audioBuf.data(), musicBuf.data(), (size_t)music * 4);
+            got = music;
+            if (fx > 1 && music > 1)
+                for (int i = 0; i < music; i++)
+                {
+                    const double at = (double)i * (fx - 1) / (music - 1);
+                    const int a = (int)at, b = std::min(a + 1, fx - 1);
+                    const double f = at - a;
+                    for (int ch = 0; ch < 2; ch++)
+                    {
+                        const int e = (int)std::lround(effects[(size_t)a * 2 + ch] * (1 - f) + effects[(size_t)b * 2 + ch] * f);
+                        audioBuf[(size_t)i * 2 + ch] = (int16_t)std::clamp(audioBuf[(size_t)i * 2 + ch] + e, -32768, 32767);
+                    }
+                }
         }
         else if (speed > 1 && cfg.ffMusicFast)
         {

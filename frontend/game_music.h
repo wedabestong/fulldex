@@ -46,6 +46,8 @@ struct GameMusic
     melonDS::NDS* Nds = nullptr;
     int Music = 100, Effects = 100; // percent, as the menu shows them
     bool External = false; // the player's own music is playing and QUIET GAME MUSIC is on: no music
+    // Fast forward's copy plays the song (ff_music.h): the game's own songs silenced, its sound effects heard.
+    bool FfMute = false;
     bool Duck = false; // MUSIC THROUGH JINGLES: a music player's pause is a silence instead (see above)
     bool Songs = false; // fast forward's copy of the song (ff_music.h) is wanted: find songs already playing too
     bool Log = false;
@@ -110,7 +112,7 @@ struct GameMusic
     int16_t Ours(int player, int16_t game) const
     {
         if (ducked >> player & 1) return -32768;
-        const int add = Attenuation(isMusic[player] ? (External ? 0 : Music) : Effects);
+        const int add = Attenuation(isMusic[player] ? (External || FfMute ? 0 : Music) : Effects);
         if (add <= -32768) return -32768;
         return (int16_t)std::max(-32768, (int)game + add);
     }
@@ -334,6 +336,26 @@ struct GameMusic
         for (int t = 0; t < 16; t++) tracks += m[8 + t] != 0xFF;
         return tracks >= 4;
     }
+    // The players with a song (4 or more tracks) whose flags have any of [flags]: 1 playing, 2 made ready.
+    uint32_t LiveSongs(int flags) const
+    {
+        uint32_t found = 0;
+        if (!players) return 0;
+        for (int p = 0; p < 16; p++)
+            if ((players[p * 0x24] & flags) && PlayerTracks(players, p) >= 4) found |= 1u << p;
+        return found;
+    }
+    // The volume fast forward's copy plays player p at: the game's own, with MUSIC's setting (the live
+    // player's is silenced while the copy plays, FfMute).
+    void CopyVolumes(int16_t* out) const
+    {
+        for (int p = 0; p < 16; p++)
+        {
+            if (ducked >> p & 1) { out[p] = -32768; continue; }
+            const int add = Attenuation(External ? 0 : Music);
+            out[p] = add <= -32768 ? (int16_t)-32768 : (int16_t)std::max(-32768, (int)gameVolume[p] + add);
+        }
+    }
     uint8_t idle[16] = {}; // frames each of musicOn's players has had no song (Seed)
 
     unsigned seedWait = 0;
@@ -347,24 +369,21 @@ struct GameMusic
             players = FindPlayers();
             if (!players) { seedWait = 120; return; }
         }
-        uint32_t found = 0;
+        const uint32_t found = LiveSongs(1), ready = LiveSongs(3);
+        // (A song's player with no song, playing or made ready to start (PREPARE_SEQ), for half a
+        // second: the song ended unannounced. Dropped without a change counted: nothing was playing.)
         for (int p = 0; p < 16; p++)
         {
-            const uint8_t* m = players + p * 0x24;
-            if (!(m[0] & 1)) continue;
-            int tracks = 0;
-            for (int t = 0; t < 16; t++) tracks += m[8 + t] != 0xFF;
-            if (tracks >= 4) found |= 1u << p;
-        }
-        // (A song's player with no song for half a second: the song ended unannounced. Dropped
-        // without a change counted: nothing was playing there.)
-        for (int p = 0; p < 16; p++)
-        {
-            if (!(musicOn >> p & 1) || (found >> p & 1)) { idle[p] = 0; continue; }
+            if (!(musicOn >> p & 1) || (ready >> p & 1)) { idle[p] = 0; continue; }
             if (++idle[p] >= 30) { musicOn &= ~(1u << p); idle[p] = 0; }
         }
         if (!found || (found & musicOn)) return;
-        for (int p = 0; p < 16; p++) if (found >> p & 1) isMusic[p] = true;
+        for (int p = 0; p < 16; p++)
+            if (found >> p & 1)
+            {
+                isMusic[p] = true;
+                if (!FfMute) memcpy(&gameVolume[p], players + p * 0x24 + 6, 2); // (its volume as the game has it, not ours yet)
+            }
         musicOn = found;
         musicEvent++;
         if (Log) fprintf(stderr, "[sound] a song already playing found on players %x\n", found);
@@ -377,7 +396,7 @@ struct GameMusic
         if (players && !PlayersAt(players)) players = nullptr;
         // (Both at full: the game's own volumes put back once, then left alone. With MUSIC THROUGH
         // JINGLES the players are found all the same, for the silenced ones; see ducked.)
-        const bool ours = Music < 100 || Effects < 100 || External;
+        const bool ours = Music < 100 || Effects < 100 || External || FfMute;
         // (Songs: after a resume, the song already playing is found below, else fast forward's copy never
         // started for it and the older, choppier sound played until the next song.)
         if (!ours && !active && !Duck && !ducked && !Songs) return;

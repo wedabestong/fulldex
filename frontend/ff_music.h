@@ -220,7 +220,7 @@ struct FfMusic
     // The copy's players of sound effects (fewer than 4 tracks) are kept silent: it took any that
     // were sounding as it started, and the commands that stop them never reach it. (A move's sound
     // that loops went on long after the battle had stopped it.)
-    void MirrorVolumes(melonDS::NDS& live, const uint8_t* livePlayers, uint32_t musicPlayers)
+    void MirrorVolumes(melonDS::NDS& live, const uint8_t* livePlayers, uint32_t musicPlayers, const int16_t* volumes = nullptr)
     {
         using namespace melonDS;
         if (!playing || !copy || !livePlayers) return;
@@ -234,7 +234,7 @@ struct FfMusic
             u8* mine = w.to + (livePlayers - w.from);
             const int16_t silent = -32768;
             for (int p = 0; p < 16; p++)
-                if (musicPlayers >> p & 1) memcpy(mine + p * 0x24 + 6, livePlayers + p * 0x24 + 6, 2);
+                if (musicPlayers >> p & 1) memcpy(mine + p * 0x24 + 6, volumes ? (const u8*)&volumes[p] : livePlayers + p * 0x24 + 6, 2);
                 else if (GameMusic::PlayerTracks(mine, p) < 4) memcpy(mine + p * 0x24 + 6, &silent, 2);
             return;
         }
@@ -252,6 +252,27 @@ struct FfMusic
                 const melonDS::u32 at = 0x04000400 + ch * 16;
                 copy->ARM7Write32(at, copy->ARM7Read32(at) & ~(1u << 31));
             }
+    }
+
+    // The players with a song (4 or more tracks, flags bit 0) in the copy, at the live players' place.
+    uint32_t CopySongs(melonDS::NDS& live, const uint8_t* livePlayers)
+    {
+        using namespace melonDS;
+        if (!playing || !copy || !livePlayers) return 0;
+        NDS& n = *copy;
+        const struct { const u8* from; u8* to; size_t size; } where[] = {
+            { live.ARM7WRAM, n.ARM7WRAM, ARM7WRAMSize }, { live.SharedWRAM, n.SharedWRAM, SharedWRAMSize },
+            { live.MainRAM, n.MainRAM, (size_t)live.MainRAMMask + 1 } };
+        for (const auto& w : where)
+        {
+            if (!w.from || !w.to || livePlayers < w.from || livePlayers + 16 * 0x24 > w.from + w.size) continue;
+            const u8* mine = w.to + (livePlayers - w.from);
+            uint32_t found = 0;
+            for (int p = 0; p < 16; p++)
+                if ((mine[p * 0x24] & 1) && GameMusic::PlayerTracks(mine, p) >= 4) found |= 1u << p;
+            return found;
+        }
+        return 0;
     }
 
     void End()
