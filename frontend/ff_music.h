@@ -269,7 +269,7 @@ struct FfMusic
             const u8* mine = w.to + (livePlayers - w.from);
             uint32_t found = 0;
             for (int p = 0; p < 16; p++)
-                if ((mine[p * 0x24] & 1) && GameMusic::PlayerTracks(mine, p) >= 4) found |= 1u << p;
+                if ((mine[p * 0x24] & 5) == 1 && GameMusic::PlayerTracks(mine, p) >= 4) found |= 1u << p; // (sounding: not paused)
             return found;
         }
         return 0;

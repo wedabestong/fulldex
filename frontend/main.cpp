@@ -11647,7 +11647,7 @@ int main(int argc, char** argv)
             static int ffMusicMissing = 0, ffMusicHeals = 0;
             static unsigned ffMusicHealEvent = 0;
             if (ffMusicHealEvent != gameMusic.musicEvent) { ffMusicHealEvent = gameMusic.musicEvent; ffMusicHeals = 0; }
-            const uint32_t liveSongs = gameMusic.LiveSongs(1);
+            const uint32_t liveSongs = gameMusic.LiveSongs(1 | 8); // (sounding: not paused)
             if (livePlayers && liveSongs && (liveSongs & ~ffMusic.CopySongs(*nds, livePlayers)) && ffMusicHeals < 3)
             {
                 if (++ffMusicMissing >= 6)
@@ -17267,26 +17267,25 @@ int main(int argc, char** argv)
             // (The song at its own speed, from the copy that only plays it: nothing waits.)
             if (!ffAudio.Empty()) ffAudio.Clear();
             // (With the game's sound effects: the live sound, its songs silenced (GameMusic::FfMute),
-            // fitted into the time the picture is shown, as SPED UP plays them, in step with the
-            // picture, and added to the song.)
-            const int fx = got;
+            // at its own speed and pitch, added to the song. What is silent between them is left out,
+            // so they come soon after they are seen; more than half a second waiting is cut down.)
+            static std::deque<int16_t> fxQueue;
+            static int fxKeep = 0;
+            for (int i = 0; i < got; i++)
+            {
+                const int l = audioBuf[(size_t)i * 2], r = audioBuf[(size_t)i * 2 + 1];
+                if (std::abs(l) + std::abs(r) > 24) fxKeep = 480; // (a sound: kept, and 10 ms after it)
+                if (fxKeep > 0) { fxKeep--; fxQueue.push_back((int16_t)l); fxQueue.push_back((int16_t)r); }
+            }
+            if (fxQueue.size() > 48000) fxQueue.erase(fxQueue.begin(), fxQueue.end() - 24000);
             const int music = std::min(emuMusicGot, (int)(audioBuf.size() / 2));
-            static std::vector<int16_t> effects;
-            effects.assign(audioBuf.begin(), audioBuf.begin() + (size_t)std::max(fx, 0) * 2);
             memcpy(audioBuf.data(), musicBuf.data(), (size_t)music * 4);
             got = music;
-            if (fx > 1 && music > 1)
-                for (int i = 0; i < music; i++)
-                {
-                    const double at = (double)i * (fx - 1) / (music - 1);
-                    const int a = (int)at, b = std::min(a + 1, fx - 1);
-                    const double f = at - a;
-                    for (int ch = 0; ch < 2; ch++)
-                    {
-                        const int e = (int)std::lround(effects[(size_t)a * 2 + ch] * (1 - f) + effects[(size_t)b * 2 + ch] * f);
-                        audioBuf[(size_t)i * 2 + ch] = (int16_t)std::clamp(audioBuf[(size_t)i * 2 + ch] + e, -32768, 32767);
-                    }
-                }
+            for (int i = 0; i < music * 2 && !fxQueue.empty(); i++)
+            {
+                audioBuf[(size_t)i] = (int16_t)std::clamp(audioBuf[(size_t)i] + fxQueue.front(), -32768, 32767);
+                fxQueue.pop_front();
+            }
         }
         else if (speed > 1 && cfg.ffMusicFast)
         {

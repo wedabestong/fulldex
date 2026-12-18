@@ -231,7 +231,13 @@ struct GameMusic
                 if (musicOn >> a0 & 1) { musicOn &= ~(1u << a0); if (SongOn(a0)) musicEvent++; } // (the song on this player ends)
                 ducked &= ~(1u << a0); lowered &= ~(1u << a0); frozen &= ~(1u << a0); // (the next song starts afresh: PlayerInit)
             }
-            else if (id == 0x04 && a0 < 16) Pause(cmd, a0, a1 != 0); // PAUSE_SEQ (see Duck)
+            else if (id == 0x04 && a0 < 16) // PAUSE_SEQ (see Duck)
+            {
+                Pause(cmd, a0, a1 != 0);
+                // (Fast forward's copy taken again: see START_PREPARED_SEQ below, which this branch
+                // came before, so a song paused or going on again was never told to the copy.)
+                if (Song(a0) && SongOn(a0)) musicEvent++;
+            }
             else if (id == 0x06 && a0 < 16 && a1 == 4 && a3 == 1 && (lowered >> a0 & 1)) // PLAYER_PARAM: priority
             {
                 duckPrio[a0] = (uint8_t)a2; // (a silenced player's: kept for the end, 0 meanwhile)
@@ -243,7 +249,7 @@ struct GameMusic
             // It hears none of the game's commands once it has started: the area's song, paused for the
             // Pokemon Center's fanfare or for a battle and going on again after it, stayed paused in the
             // copy, and fast forward had no music until it was let go (Black 2 and White 2 pause it so).
-            else if ((id == 0x03 || id == 0x04) && a0 < 16 && (id == 0x03 ? Song(a0) : (Song(a0) && SongOn(a0)))) musicEvent++; // (a pause on a song's old player, its song ended: no change)
+            else if (id == 0x03 && a0 < 16 && Song(a0)) musicEvent++;
             else if (id == 0x06 && a0 < 16 && a1 == 6 && a3 == 2) // PLAYER_PARAM: volume
             {
                 const int16_t game = (int16_t)a2;
@@ -336,13 +342,14 @@ struct GameMusic
         for (int t = 0; t < 16; t++) tracks += m[8 + t] != 0xFF;
         return tracks >= 4;
     }
-    // The players with a song (4 or more tracks) whose flags have any of [flags]: 1 playing, 2 made ready.
+    // The players with a song (4 or more tracks) whose flags have any of [flags]: 1 playing, 2 made ready;
+    // with 8, not paused (flags bit 2): sounding.
     uint32_t LiveSongs(int flags) const
     {
         uint32_t found = 0;
         if (!players) return 0;
         for (int p = 0; p < 16; p++)
-            if ((players[p * 0x24] & flags) && PlayerTracks(players, p) >= 4) found |= 1u << p;
+            if ((players[p * 0x24] & flags) && !(flags & 8 && players[p * 0x24] & 4) && PlayerTracks(players, p) >= 4) found |= 1u << p;
         return found;
     }
     // The volume fast forward's copy plays player p at: the game's own, with MUSIC's setting (the live
