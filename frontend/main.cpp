@@ -16321,7 +16321,9 @@ int main(int argc, char** argv)
             emuSpeed = speed;
             emuTapSlow = ffTapSlow;
             emuBusyOnly = busyFast && !fastRequested;
-            ffMusicWanted = !boundlessPresentation && FfMusic::Supported() && !cfg.ffMute && !cfg.ffMusicFast && !opt.lockstep;
+            // (Boundless Black 2 too: its sounds take the next free player, which GameMusic now
+            // follows (SongOn, Seed), so the copy is taken again only when its song changes.)
+            ffMusicWanted = FfMusic::Supported() && !cfg.ffMute && !cfg.ffMusicFast && !opt.lockstep;
             gameMusic.Songs = ffMusicWanted;
 #ifndef __ANDROID__
             // (The copy's console made ahead, at the first frame or as FAST FORWARD SOUND is turned
